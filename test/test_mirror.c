@@ -433,7 +433,9 @@ static double pause_suppression(const int16_t *x, const int16_t *clean, const in
    noise lead-in): 120 zero samples prepended, digital-silence gaps in two pauses (0 from 0.16 s, constant +1
    from 3.68 s, 8 frames each), and the noise raised 8 dB from 2.0 s
    from 7.5 s on, pause frames must be suppressed at most 3 dB less than in the unmodified clip, i.e. the noise
-   levels have recovered (with the digital-silence guard, vad_gap never locks) */
+   levels have recovered (with the digital-silence guard, vad_gap never locks)
+   that is a test of the classic suppressor's noise levels. the neural one has none, and suppresses these pauses
+   about 10 dB further, so it is held to the same level: 3 dB over what the classic one leaves of sn10 */
 static void test_vad_recovery(const char *vec, const char *inputs)
 {
     long n, nc, i, m;
@@ -442,13 +444,15 @@ static void test_vad_recovery(const char *vec, const char *inputs)
     const char *names[4] = {"sn10", "vad_on", "vad_gap", "vad_step"};
     const long from = 375;
     double ref = 0.0, g = pow(10.0, 8.0 / 20.0);
-    int t;
+    int k, t;
     encode_result r;
     xombe_enc_cfg cfg;
     xombe_enc_cfg_default(&cfg);
     if (nc < n)
         n = nc;
-    for (t = 0; t < 4; t++) {
+    for (k = 0; k < (XOMBE_HAVE_NEURAL ? 8 : 4); k++) {
+        t = k % 4;
+        cfg.ns = k < 4 ? XOMBE_ENC_NS_CLASSIC : XOMBE_ENC_NS_NEURAL;
         const int16_t *in = x;
         long off = t == 1 ? 120 : 0;
         double sup;
@@ -466,11 +470,12 @@ static void test_vad_recovery(const char *vec, const char *inputs)
         run_case(names[t], in, n + off, &cfg, &r);
         m = 160 * r.frames - off;
         sup = pause_suppression(x + off, cl + off, r.pcm + off, m < n ? m : n, from);
-        if (t == 0) {
+        if (k == 0) {
             ref = sup;
             printf("E7 VAD recovery: sn10 pause frames from 7.5 s decoded at %+.1f dB\n", sup);
         } else {
-            printf("E7 VAD recovery: %s %+.1f dB (%+.1f vs sn10, limit +3)\n", names[t], sup, sup - ref);
+            printf("E7 VAD recovery%s: %s %+.1f dB (%+.1f vs sn10, limit +3)\n", k < 4 ? "" : ", neural", names[t],
+                   sup, sup - ref);
             e7_check(sup - ref <= 3.0, "noise level not recovered after a VAD trigger");
         }
         free_result(&r);

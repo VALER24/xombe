@@ -106,7 +106,9 @@ static void emit_voice(xombe_enc *e, const xombe_fe_frame *a, const xombe_a2_fra
     float f0 = xombe__w0[b[0]], target[XOMBE_LMAX + 1], t1[XOMBE_LMAX + 1];
     int L = xombe__lt[b[0]];
     half_targets(e, &a->S2, ns->G2, a, L, f0, f->v2, target);
-    if (e->cfg.dmr_quant == XOMBE_ENC_QUANT_CLOSED && e->pi.cls == XOMBE_CLASS_VOICE) {
+    /* unvoiced frames keep their own target: noise has no course between halves to follow */
+    if (e->cfg.dmr_quant == XOMBE_ENC_QUANT_CLOSED && e->pi.cls == XOMBE_CLASS_VOICE &&
+        xombe__count_voiced(f->v2) > 0) {
         half_targets(e, &a->S1, ns->G1, a, L, f0, f->v2, t1);
         xombe__enc_joint_halves(target, t1, e->pi.a, e->pi.f0, L, f0);
     }
