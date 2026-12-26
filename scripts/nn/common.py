@@ -10,7 +10,7 @@ import re
 import zlib
 
 import numpy as np
-from scipy.signal import lfilter
+from scipy.signal import butter, lfilter
 
 FS = 8000
 WORK = os.environ.get('XOMBE_NN_WORK', 'nn-work')
@@ -91,6 +91,20 @@ def fm_noise(n, rng):
     k = rng.integers(0, n, max(1, n // 4000))
     c[k] = rng.choice([-1, 1], len(k)) * rng.uniform(4, 9, len(k))
     return t / t.std() + lfilter([1], [1, -0.8], c)
+
+
+def microphone(x, rng):
+    """the tone of a random microphone and audio path, from the recording's own to a radio's bright and narrow one"""
+    level = np.sqrt((x ** 2).mean())
+    if rng.random() < .6:
+        x = lfilter([1, -rng.uniform(.2, .95)], [1, -rng.uniform(0, .4)], x)
+    if rng.random() < .3:
+        x = lfilter(*butter(int(rng.integers(1, 4)), rng.uniform(80, 350), 'high', fs=FS), x)
+    if rng.random() < .2:
+        x = lfilter(*butter(int(rng.integers(1, 5)), rng.uniform(2700, 3800), 'low', fs=FS), x)
+    a, b = rng.uniform(-.4, .4, 2), rng.uniform(-.4, .4, 2)
+    x = lfilter([1, b[0], b[1]], [1, a[0], a[1]], x)
+    return x * level / (np.sqrt((x ** 2).mean()) + 1e-9)
 
 
 class Corpus:

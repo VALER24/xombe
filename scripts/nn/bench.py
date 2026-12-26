@@ -5,7 +5,8 @@ bench.py build                              writes the test sets (once)
 bench.py [options] NAME=ENCODER,DECODER...  scores each pair, command lines of xombe-enc and xombe-dec
 
 sets: dev, for choosing between builds, and test, only for final results. neither has a talker or a noise of the
-training data. their speech is from MS-SNSD and FLEURS, test has two languages that training does not. needs pesq, pystoi, visqol-python, and speechmos (DNSMOS)"""
+training data. their speech is from MS-SNSD and FLEURS, test has two languages that training does not.
+every other talker is heard through a different microphone needs pesq, pystoi, visqol-python, and speechmos (DNSMOS)"""
 import argparse
 import glob
 import os
@@ -16,8 +17,8 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.signal import lfilter, resample_poly
 
-from common import (FS, SNSD, dev_noise, dev_speech, fleurs, fm_noise, quiet_room, read_raw, read_wav, wavs, work,
-                    write_raw)
+from common import (FS, SNSD, dev_noise, dev_speech, fleurs, fm_noise, microphone, quiet_room, read_raw, read_wav,
+                    wavs, work, write_raw)
 
 CONDITIONS = {
     'clean': 'no noise', 'quiet': 'no noise, 15 dB lower', 'babble10': 'other talkers, 10 dB SNR',
@@ -66,6 +67,8 @@ def build(split, count):
     kinds, k = noise_files(split), 0
     for x in (x for group in talkers(split, rng) for x in group):
         x = np.concatenate([np.zeros(4000), x[:6 * FS], np.zeros(1600)])
+        if k % 2:
+            x = microphone(x, rng)
         x *= 10 ** (-24 / 20) / active_level(x)
         x *= min(1, .95 / abs(x).max())
         level, n = active_level(x), len(x)

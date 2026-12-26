@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
-from common import Corpus, fm_noise, write_raw
+from common import Corpus, fm_noise, microphone, write_raw
 from voice import SET, pitch_track
 
 N = 64000
@@ -30,7 +30,7 @@ def one(job):
     rng = np.random.default_rng(seed)
     parts, n = [], 0
     while n < N:
-        u = corpus('clean').pick(rng)
+        u = microphone(corpus('clean').pick(rng), rng)
         parts += [u, np.zeros(rng.integers(0, 4000), np.float32)]
         n += len(u) + len(parts[-1])
     s = np.concatenate(parts)[:N]

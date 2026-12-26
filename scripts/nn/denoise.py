@@ -14,7 +14,7 @@ import torch
 import torch.nn as nn
 from scipy.signal import fftconvolve, lfilter
 
-from common import FS, Corpus, fm_noise
+from common import FS, Corpus, fm_noise, microphone
 
 HOP, WIN, BINS = 80, 320, 161
 _wa = np.concatenate([np.sin(np.pi / 2 * (np.arange(240) + .5) / 240),
@@ -96,7 +96,7 @@ def speech_track(speech, n, rng):
             u = np.interp(np.arange(0, len(u) - 1, rng.uniform(.8, 1.25)), np.arange(len(u)), u)
         if rng.random() < .3:
             u = room(u, rng)
-        u = tilt(u, .45, rng)
+        u = microphone(u, rng)
         u *= 10 ** (rng.uniform(-12, 0) / 20) / (np.sqrt((u ** 2).mean()) + 1e-3)
         k = min(len(u), n - p)
         s[p:p + k] = u[:k]
