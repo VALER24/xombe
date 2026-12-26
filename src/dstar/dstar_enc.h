@@ -8,8 +8,8 @@
                             the tone pipeline, else NULL when cfg.dstar_dtx and inactive, else voice), b0, and
                             band voicing. tone and Knox frames count as unvoiced like NULL frames. voice frames
                             share the prepared S2 with AMBE+2. fills ns->no_band_voiced[2] (no a_j above 1/2),
-                            ns->mem, and with cfg.ns ns->vbin (band flags without the +250 Hz OR)
-     xombe__fe_background   phase C, D-STAR gains in ns->G1/G2 when cfg.ns, the frame uses G2
+                            ns->mem, and with e->ns ns->vbin (band flags without the +250 Hz OR)
+     xombe__fe_background   phase C, D-STAR gains in ns->G1/G2 when e->ns, the frame uses G2
      xombe__ds_enc_force_tone  phase D for a forced tone, before xombe__ds_enc_frame: tone frame at the AMBE+2
                             level ad, a Knox ID a Knox frame
      xombe__ds_enc_frame    phase D, writes the voice bits
@@ -69,6 +69,7 @@ typedef struct {
 
 typedef struct {
     float s_vn;
+    float f_prev;           /* previous frame's pitch if it was a voice frame, else 0 */
     xombe_ns_mem ns_mem;    /* D-STAR gain smoothing */
     xombe_ds_mirror mirror; /* decoder's prediction memory */
     xombe_ds_tones tones;

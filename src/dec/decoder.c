@@ -2,6 +2,9 @@
 #include <string.h>
 #include "../internal.h"
 #include "../dsp/fmath.h"
+#if XOMBE_HAVE_NEURAL
+#include "../nn/voice.h"
+#endif
 #if XOMBE_HAVE_DSTAR
 #include "../dstar/dsd_state.h"
 #endif
@@ -57,6 +60,7 @@ void xombe__dec_reset(xombe_dec *d)
     xombe__dec_core_reset(&d->c);
     d->prev_f0 = INIT_SET_F0;
     d->noise_mode = XOMBE_NOISE_PRODUCTION;
+    d->voice = XOMBE_HAVE_NEURAL ? XOMBE_VOICE_NEURAL : XOMBE_VOICE_CLASSIC;
     d->prng = DEFAULT_PRNG_SEED;
     xombe__noise_init(d);
     xombe__hpf_init(&d->hpf, 1.0f);
@@ -99,11 +103,21 @@ xombe_dec *xombe__dec_init_dstar(void *mem)
 #endif
 }
 
+int xombe_dec_set_voice(xombe_dec *d, enum xombe_voice voice)
+{
+    if (voice != XOMBE_VOICE_CLASSIC && !(XOMBE_HAVE_NEURAL && voice == XOMBE_VOICE_NEURAL))
+        return -1;
+    d->voice = voice;
+    return 0;
+}
+
 int xombe_dec_set_noise(xombe_dec *d, enum xombe_noise_mode mode, uint32_t seed)
 {
     if (mode != XOMBE_NOISE_CONFORMANCE && mode != XOMBE_NOISE_PRODUCTION)
         return -1;
     d->noise_mode = mode;
+    if (mode == XOMBE_NOISE_CONFORMANCE)
+        d->voice = XOMBE_VOICE_CLASSIC;
     d->prng = seed ? seed : DEFAULT_PRNG_SEED;
     xombe__noise_init(d);
     return 0;
@@ -285,6 +299,36 @@ static void prepare_set(xombe_set *s)
     s->prepared = 1;
 }
 
+#ifdef XOMBE_VOICE_DUMP
+#include <stdio.h>
+#include <stdlib.h>
+/* training data for the voice model (scripts/nn/voice_data.py): appends a record per half-frame to the file named
+   in the environment */
+static void dump_set(const xombe_dec *d, const xombe_set *s, const float *M)
+{
+    static FILE *out;
+    const char *path = getenv("XOMBE_VOICE_DUMP");
+    float r[130];
+    int i;
+    if (!out && (!path || !(out = fopen(path, "wb"))))
+        return;
+    memset(r, 0, sizeof(r));
+    r[0] = (float)s->cls;
+    r[1] = s->f0;
+    r[2] = (float)s->L;
+    r[3] = (float)s->repeat;
+    for (i = 0; i < 8; i++)
+        r[4 + i] = s->vb[i];
+    for (i = 0; i <= XOMBE_LMAX; i++) {
+        r[12 + i] = i && i <= s->L && M[i] > 0.0f ? log2f(M[i]) : -15.0f;
+        r[69 + i] = s->phi[i];
+    }
+    r[126] = (float)d->c.eps_t;
+    r[128] = d->c.avg_f0;
+    fwrite(r, sizeof(float), 130, out);
+}
+#endif
+
 static void synth_half(xombe_dec *d, xombe_set *s, int first_half, int N, int16_t *pcm)
 {
     float M[XOMBE_LMAX + 1], x[XOMBE_HALF_MAX];
@@ -322,9 +366,28 @@ static void synth_half(xombe_dec *d, xombe_set *s, int first_half, int N, int16_
     }
     XOMBE_TAP(&d->c, XOMBE_STAGE_SHAPED, s->f0, M + 1, s->L);
     memset(x, 0, sizeof(x));
-    xombe__synth_unvoiced(d, s, M, vh, N, x);
     voiced = tone || xombe__count_voiced(s->vb) > 0;
-    xombe__synth_voiced(d, s, M, vh, voiced, N, x);
+#if XOMBE_HAVE_NEURAL
+#ifdef XOMBE_VOICE_DUMP
+    dump_set(d, s, M);
+#endif
+    if (d->voice == XOMBE_VOICE_NEURAL) {
+        float harm[XOMBE_LMAX + 1], noise[XOMBE_LMAX + 1];
+        memcpy(harm, M, sizeof(harm));
+        memcpy(noise, M, sizeof(noise));
+        xombe__voice_run(&d->vm, s, M, d->c.eps_t, harm, noise);
+        if (s->cls == XOMBE_CLASS_VOICE)
+            memset(vh, 0, sizeof(vh)); /* noise in every band */
+        else if (!tone)
+            memset(harm, 0, sizeof(harm));
+        xombe__synth_unvoiced(d, s, noise, vh, N, x);
+        xombe__voice_harmonics(d, s, harm, voiced, N, x);
+    } else
+#endif
+    {
+        xombe__synth_unvoiced(d, s, M, vh, N, x);
+        xombe__synth_voiced(d, s, M, vh, voiced, N, x);
+    }
     XOMBE_TAP(&d->c, XOMBE_STAGE_SYNTH, s->f0, x, N);
     for (n = 0; n < N; n++) {
         float y = floorf(xombe__hpf_step(&d->hpf, x[n]) + 0.5f);

@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 #include "frontend.h"
 #include "../common/prof.h"
@@ -7,6 +8,8 @@
 #endif
 
 #define INPUT_HPF_GAIN 0.9427f
+/* the neural suppressor's smallest gain at ns_strength 0.5, scaled as 0.1^(2 strength - 1) */
+#define NEURAL_FLOOR 0.05f
 #if XOMBE_HAVE_DSTAR
 #define ALL_OUTPUTS (XOMBE_ENC_DMR | XOMBE_ENC_DSTAR)
 #else
@@ -21,7 +24,7 @@ static const uint8_t null_frame_bytes[XOMBE_DS_FRAME_BYTES] = XOMBE_DS_NULL_FRAM
 
 void xombe_enc_cfg_default(xombe_enc_cfg *cfg)
 {
-    cfg->ns = 1;
+    cfg->ns = XOMBE_HAVE_NEURAL ? XOMBE_ENC_NS_NEURAL : XOMBE_ENC_NS_CLASSIC;
     cfg->ns_strength_permille = 500;
     cfg->dmr_dtx = 1;
     cfg->tones = 1;
@@ -38,7 +41,7 @@ XOMBE_STATIC_ASSERT(XOMBE_ENC_DSTAR_DELAY == XOMBE_ENC_DELAY + XOMBE_ENC_LOOKAHE
 
 int xombe_enc_delay(const xombe_enc *e)
 {
-    return XOMBE_ENC_DELAY + e->lookahead;
+    return XOMBE_ENC_DELAY + e->lookahead + e->predelay;
 }
 
 size_t xombe_enc_size(void)
@@ -50,6 +53,7 @@ static int cfg_valid(const xombe_enc_cfg *cfg)
 {
     return cfg->ns_strength_permille >= 0 && cfg->ns_strength_permille <= 1000 && cfg->voicing_scale_permille > 0 &&
            (cfg->outputs & ~ALL_OUTPUTS) == 0 &&
+           cfg->ns >= XOMBE_ENC_NS_OFF && cfg->ns <= (XOMBE_HAVE_NEURAL ? XOMBE_ENC_NS_NEURAL : XOMBE_ENC_NS_CLASSIC) &&
            (cfg->dmr_quant == XOMBE_ENC_QUANT_CLOSED || cfg->dmr_quant == XOMBE_ENC_QUANT_OPEN);
 }
 
@@ -63,7 +67,6 @@ xombe_enc *xombe_enc_init(void *mem, const xombe_enc_cfg *cfg)
         xombe_enc_cfg_default(&c);
     if (!e || !cfg_valid(&c))
         return NULL;
-    c.ns = c.ns != 0;
     c.dmr_dtx = c.dmr_dtx != 0;
     c.tones = c.tones != 0;
     c.dstar_dtx = c.dstar_dtx != 0;
@@ -71,6 +74,12 @@ xombe_enc *xombe_enc_init(void *mem, const xombe_enc_cfg *cfg)
         c.outputs = XOMBE_ENC_DMR;
     memset(e, 0, sizeof(*e));
     e->cfg = c;
+    e->ns = c.ns == XOMBE_ENC_NS_CLASSIC;
+    e->predelay = c.ns == XOMBE_ENC_NS_NEURAL;
+#if XOMBE_HAVE_NEURAL
+    xombe__denoise_init(&e->dn);
+    e->dn_floor = NEURAL_FLOOR * powf(10.0f, 1.0f - 0.002f * (float)c.ns_strength_permille);
+#endif
     e->ns_strength = (float)c.ns_strength_permille / 1000.0f;
     e->voicing_scale = (float)c.voicing_scale_permille / 1000.0f;
     xombe__hpf_init(&e->hpf, INPUT_HPF_GAIN);
@@ -102,6 +111,14 @@ static int tone_valid(const xombe_enc_tone *t)
     return !t || xombe__tone_valid(t->id, t->ad);
 }
 
+static void silence_out(uint8_t *ambe2, uint8_t *dstar)
+{
+    if (ambe2)
+        memcpy(ambe2, silence_frame_bytes, 7);
+    if (dstar)
+        memcpy(dstar, null_bits, 7);
+}
+
 /* ambe2 and dstar may be NULL, a disabled output gets its silence frame. a forced tone replaces only phase D's
    class, so analysis and background tracking see the frame as unforced */
 static int encode(xombe_enc *e, const int16_t pcm[XOMBE_FRAME], const xombe_enc_tone *tone, uint8_t *ambe2,
@@ -115,17 +132,29 @@ static int encode(xombe_enc *e, const int16_t pcm[XOMBE_FRAME], const xombe_enc_
     memmove(e->tone_req[1], e->tone_req[0], sizeof(e->tone_req) - sizeof(e->tone_req[0]));
     e->tone_req[0][0] = (uint8_t)(tone ? tone->id : 0);
     e->tone_req[0][1] = (uint8_t)(tone ? tone->ad : 0);
-    req = e->tone_req[XOMBE_ENC_DELAY + e->lookahead];
-    XOMBE_PF(0, ready = xombe__fe_push(e, pcm));
+    req = e->tone_req[XOMBE_ENC_DELAY + e->lookahead + e->predelay];
+#if XOMBE_HAVE_NEURAL
+    if (e->predelay) {
+        float clean[XOMBE_FRAME];
+        int16_t raw[XOMBE_FRAME];
+        xombe__denoise_frame(&e->dn, pcm, e->dn_floor, clean);
+        memcpy(raw, e->held, sizeof(raw));
+        memcpy(e->held, pcm, sizeof(e->held));
+        if (!e->held_ready) {
+            e->held_ready = 1;
+            silence_out(ambe2, dstar);
+            return 0;
+        }
+        XOMBE_PF(0, ready = xombe__fe_push(e, raw, clean));
+    } else
+#endif
+        XOMBE_PF(0, ready = xombe__fe_push(e, pcm, NULL));
 #if XOMBE_HAVE_DSTAR
     if ((e->cfg.outputs & XOMBE_ENC_DSTAR) && e->cfg.tones)
         XOMBE_PF(7, xombe__ds_tone_push(e));
 #endif
     if (!ready) {
-        if (ambe2)
-            memcpy(ambe2, silence_frame_bytes, 7);
-        if (dstar)
-            memcpy(dstar, null_bits, 7);
+        silence_out(ambe2, dstar);
         return 0;
     }
     for (i = 0; i < XOMBE_BE_COUNT; i++)

@@ -23,7 +23,7 @@ static void usage(FILE *f, int status)
             "  --bits               49 bytes per frame, one bit per byte\n"
             "  --air                72-bit air frames, 9 bytes, FEC applied\n"
             "options:\n"
-            "  --ns on|off          noise suppression (default on)\n"
+            "  --ns neural|classic|off  noise suppression, on: the default (neural if built, else classic)\n"
             "  --ns-strength S      suppression strength, 0..1 (default 0.5)\n"
             "  --dtx on|off         AMBE+2 silence frames for background (default on)\n"
             "  --tones on|off       tone detection (default on)\n"
@@ -31,7 +31,8 @@ static void usage(FILE *f, int status)
             "  --dstar-dtx on|off   D-STAR null frames for background (default off)" NO_DSTAR "\n"
             "  --quant closed|open  AMBE+2 amplitude quantizer, open is faster (default closed)\n"
             "  --help               this text\n"
-            "  --ns-strength and --vscale round S to thousandths. delay: 3 frames, 4 with D-STAR, flushed at the end\n");
+            "  --ns-strength and --vscale round S to thousandths. delay: 3 frames, 4 with D-STAR,\n"
+            "  one more with the neural suppressor, flushed at the end\n");
     exit(status);
 }
 
@@ -43,6 +44,23 @@ static int on_off(const char *s)
         return 0;
     io_fail(": expected on or off", s);
     return 0;
+}
+
+static int suppressor(const char *s)
+{
+    xombe_enc_cfg def;
+    if (!strcmp(s, "neural") && XOMBE_HAVE_NEURAL)
+        return XOMBE_ENC_NS_NEURAL;
+    if (!strcmp(s, "classic"))
+        return XOMBE_ENC_NS_CLASSIC;
+    if (!strcmp(s, "off"))
+        return XOMBE_ENC_NS_OFF;
+    if (!strcmp(s, "on")) {
+        xombe_enc_cfg_default(&def);
+        return def.ns;
+    }
+    fprintf(stderr, "%s: '%s' is not a noise suppressor in this build\n", io_prog, s);
+    exit(2);
 }
 
 static int quantizer(const char *s)
@@ -135,7 +153,7 @@ int main(int argc, char **argv)
             fmt = IO_BITS;
             have_fmt = 1;
         } else if (!strcmp(a, "--ns") && more)
-            cfg.ns = on_off(argv[++i]);
+            cfg.ns = suppressor(argv[++i]);
         else if (!strcmp(a, "--ns-strength") && more)
             cfg.ns_strength_permille = permille(argv[++i], 0.0f, 1.0f);
         else if (!strcmp(a, "--dtx") && more)

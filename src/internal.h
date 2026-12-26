@@ -110,6 +110,7 @@ void xombe__enc_set_tap(xombe_enc *e, xombe_tap_fn fn, void *ctx);
 
 void xombe__enc_set_window(xombe_enc *e, int n);
 void xombe__enc_integrate(const float *P, int L, float f0, float *a);
+void xombe__enc_joint_halves(float *t, const float *t1, const float *prev, float f_prev, int L, float f0);
 void xombe__enc_hf_precomp(float *a, int L, float f0);
 
 void xombe__pitch_init(xombe_enc *e);

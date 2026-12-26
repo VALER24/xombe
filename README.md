@@ -31,7 +31,7 @@ to encode:
     xombe_enc *enc = xombe_enc_init(&mem, NULL);    /* NULL: default settings */
 
     if (xombe_enc_frame(enc, pcm, NULL, dmr, NULL) == 1)    /* 160 samples in */
-        send(dmr);                                  /* lags input by 3 frames */
+        send(dmr);                                  /* lags input by 4 frames */
 
     for (i = 0; i < xombe_enc_delay(enc); i++) {    /* at end of input */
         xombe_enc_frame(enc, NULL, NULL, dmr, NULL);
@@ -44,7 +44,9 @@ every call is documented in `include/xombe.h`.
 ## features
 
  - AMBE+2 and AMBE 2400 decoders with frame-loss concealment
- - encoders with noise suppression, DTX, and tone detection
+ - neural voice model in the decoder: less buzz, more detail, from the same bits
+ - neural noise suppression in the encoder: background and FM noise, hum, CTCSS
+ - encoders with DTX and tone detection
  - send DTMF, Knox and call-progress tones from the encoder
  - DMR and D-STAR channel FEC, both directions
  - transcode DMR to D-STAR and back in parameter space (no PCM)
@@ -56,6 +58,32 @@ benchmarks on a raspberry pi pico 2 (RP2350):
 
  - 150 MHz (stock), q15 encoder uses 41% of one core, decoder 6%
  - 200 MHz (no overvolt), three full-duplex channels fit across two cores
+
+## which modes it covers
+
+the bits on the air stay those of AMBE+2 and AMBE 2400, so any radio decodes
+what xombe encodes and the other way round. each side improves on its own.
+
+ - DMR: `XOMBE_DMR`, 72-bit frames
+ - NXDN at 4800 bit/s (EHR): the same frames as DMR, once descrambled
+ - YSF digital narrow (V/D type 2) and other links that carry the 49 voice bits
+   under their own FEC: `XOMBE_DMR` with the `*_bits` calls. undo that FEC first
+ - D-STAR: `XOMBE_DSTAR`
+ - YSF voice full rate, NXDN at 9600 bit/s, and P25 phase 1 use full-rate
+   codecs, which xombe does not have
+
+xombe handles voice frames, not the framing around them.
+
+## neural voice and noise suppression
+
+both are on by default in float builds and need no library or model file: the
+weights are in the source, 8 bits each.
+
+the decoder's voice model adds no delay. the encoder's noise suppressor adds one
+frame (20 ms). `xombe_dec_set_voice` and `cfg.ns` go back to the classic code,
+`-DXOMBE_NEURAL=OFF` leaves them out of the build. q15 builds do not have them.
+
+`scripts/nn/` has the training scripts and the benchmark.
 
 ## building
 
@@ -81,6 +109,7 @@ the library builds on all platforms. the tools and tests require POSIX.
     -DXOMBE_KERNELS=float|q15   q15 is fixed point for M33 DSP (default float)
     -DBUILD_SHARED_LIBS=ON      shared library (default static)
 
+    -DXOMBE_NEURAL=OFF          no neural voice or noise suppression
     -DXOMBE_ENCODER=OFF         decoder only
     -DXOMBE_DSTAR=OFF           DMR only
 
@@ -114,6 +143,7 @@ targets need numpy, scipy, pesq, pystoi and visqol.
     --dstar             IN is .dstar
                         (default: .amb)
 
+    --voice V           neural or classic (default neural)
     --lost LIST         treat these frames as lost, from 0, e.g. 3,10-12
     --decisions         print each frame's class and concealment on stderr
     --help              list all options
@@ -128,7 +158,8 @@ targets need numpy, scipy, pesq, pystoi and visqol.
     --dual DSTAR_OUT    write .dstar to DSTAR_OUT as well as AMBE+2 to OUT
                         (default: .amb)
 
-    --ns on|off         noise suppression (default on)
+    --ns NS             noise suppression: neural, classic, or off
+                        (default neural)
     --ns-strength S     how hard to suppress (0-1, default 0.5)
     --dtx on|off        send silence frames for background noise (default on)
     --dstar-dtx on|off  same for D-STAR (default off)

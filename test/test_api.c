@@ -4,6 +4,8 @@
 #include <string.h>
 #include "xombe.h"
 
+#define NEURAL_DELAY XOMBE_HAVE_NEURAL /* the default suppressor's extra frame */
+
 /* public API contracts: handles, sizes, argument checks, call order, and delays, public headers only. every
    codec test runs for each codec built */
 
@@ -153,6 +155,30 @@ static void test_decoder(enum xombe_codec c)
             same_conf &= !memcmp(a, cc, sizeof(a));
         }
         checkc(same_prod && !same_conf, c, "default noise source is production, seed 0");
+    }
+
+    {
+        /* the voice models: the neural one is init's when built, conformance noise goes with the classic one */
+        static xombe_dec_mem m[3];
+        xombe_dec *def = xombe_dec_init(&m[0], c), *classic = xombe_dec_init(&m[1], c);
+        xombe_dec *conf = xombe_dec_init(&m[2], c);
+        int16_t a[160], b[160];
+        uint8_t fr[XOMBE_FRAME_BYTES];
+        int f, differ = 0, loud = 0;
+        checkc(xombe_dec_set_voice(def, (enum xombe_voice)7) == -1, c, "set_voice rejects an unknown voice");
+        checkc(xombe_dec_set_voice(classic, XOMBE_VOICE_CLASSIC) == 0, c, "set_voice accepts classic");
+        checkc((xombe_dec_set_voice(conf, XOMBE_VOICE_NEURAL) == 0) == XOMBE_HAVE_NEURAL, c,
+               "set_voice accepts neural when built");
+        for (f = 0; f < 300; f++) {
+            int i;
+            stream_frame(c, f, fr);
+            xombe_dec_frame(def, fr, 0, a);
+            xombe_dec_frame(classic, fr, 0, b);
+            differ |= memcmp(a, b, sizeof(a)) != 0;
+            for (i = 0; i < 160; i++)
+                loud |= a[i] != 0;
+        }
+        checkc(differ == XOMBE_HAVE_NEURAL && loud, c, "the default voice is neural when built, else classic");
     }
 
     d = xombe_dec_init(&mem, c);
@@ -396,16 +422,16 @@ static void test_encoder(void)
 
     memset(pcm, 0, sizeof(pcm));
     xombe_enc_init(&mem, NULL);
-    for (i = 0; i < XOMBE_ENC_DELAY + 2; i++)
+    for (i = 0; i < XOMBE_ENC_DELAY + NEURAL_DELAY + 2; i++)
         got += xombe_enc_frame((xombe_enc *)&mem, pcm, NULL, f, NULL);
-    check(got == 2, "encoder output starts after XOMBE_ENC_DELAY frames");
+    check(got == 2, "encoder output starts after its delay");
 
     xombe_enc_cfg_default(&cfg);
     cfg.outputs = 0x80u;
     check(xombe_enc_init(&mem, &cfg) == NULL, "an unknown output is refused");
     cfg.outputs = 0;
     check(xombe_enc_init(&mem, &cfg) != NULL, "outputs 0 means DMR");
-    check(xombe_enc_delay((xombe_enc *)&mem) == XOMBE_ENC_DELAY, "DMR-only delay");
+    check(xombe_enc_delay((xombe_enc *)&mem) == XOMBE_ENC_DELAY + NEURAL_DELAY, "DMR-only delay");
     cfg.outputs = XOMBE_ENC_DSTAR;
     check((xombe_enc_init(&mem, &cfg) != NULL) == XOMBE_HAVE_DSTAR, "D-STAR output only in a D-STAR build");
     xombe_enc_cfg_default(&cfg);
@@ -433,6 +459,48 @@ static void test_encoder(void)
         }
         check(same, "pcm NULL encodes zeros");
     }
+}
+
+/* suppressors: range, delay, and that the neural one removes a hum the classic one can't (a steady 100 Hz tone 10 dB
+   above the voice band's noise, encoded without DTX or tone detection and decoded classically) */
+static void test_encoder_suppressors(void)
+{
+    static xombe_enc_mem mem;
+    static xombe_dec_mem dmem;
+    xombe_enc_cfg cfg;
+    double energy[3] = {0.0, 0.0, 0.0};
+    int ns;
+    xombe_enc_cfg_default(&cfg);
+    check(cfg.ns == (XOMBE_HAVE_NEURAL ? XOMBE_ENC_NS_NEURAL : XOMBE_ENC_NS_CLASSIC), "default suppressor");
+    cfg.ns = XOMBE_ENC_NS_NEURAL + 1;
+    check(xombe_enc_init(&mem, &cfg) == NULL, "an unknown suppressor is refused");
+    cfg.ns = -1;
+    check(xombe_enc_init(&mem, &cfg) == NULL, "a negative suppressor is refused");
+    cfg.ns = XOMBE_ENC_NS_NEURAL;
+    check((xombe_enc_init(&mem, &cfg) != NULL) == XOMBE_HAVE_NEURAL, "neural suppressor only when built");
+    cfg.dmr_dtx = 0;
+    cfg.tones = 0;
+    for (ns = XOMBE_ENC_NS_OFF; ns <= (XOMBE_HAVE_NEURAL ? XOMBE_ENC_NS_NEURAL : XOMBE_ENC_NS_CLASSIC); ns++) {
+        xombe_enc *e;
+        xombe_dec *d = xombe_dec_init(&dmem, XOMBE_DMR);
+        int n, i;
+        cfg.ns = ns;
+        e = xombe_enc_init(&mem, &cfg);
+        xombe_dec_set_voice(d, XOMBE_VOICE_CLASSIC);
+        check(xombe_enc_delay(e) == XOMBE_ENC_DELAY + (ns == XOMBE_ENC_NS_NEURAL), "suppressor's delay");
+        for (n = 0; n < 150; n++) {
+            int16_t pcm[160];
+            uint8_t f[XOMBE_FRAME_BYTES];
+            for (i = 0; i < 160; i++)
+                pcm[i] = (int16_t)(1500.0f * sinf(0.0785398163f * (float)((n * 160 + i) % 80)) +
+                                   (float)((n * 160 + i) * 7919 % 61));
+            xombe_enc_frame(e, pcm, NULL, f, NULL);
+            xombe_dec_frame(d, f, 0, pcm);
+            for (i = 0; n >= 100 && i < 160; i++)
+                energy[ns] += (double)pcm[i] * pcm[i];
+        }
+    }
+    check(!XOMBE_HAVE_NEURAL || energy[2] < 0.1 * energy[0], "the neural suppressor removes hum");
 }
 
 /* an output the encoder does not produce gets its codec's silence frame, in either form */
@@ -567,9 +635,11 @@ static void test_encoder_quant(void)
     check(xombe_enc_init(&m1, &cfg) == NULL, "an unknown quantizer is refused");
     cfg.dmr_quant = -1;
     check(xombe_enc_init(&m1, &cfg) == NULL, "a negative quantizer is refused");
+    cfg.ns = XOMBE_ENC_NS_CLASSIC;
+    cfg.dmr_quant = XOMBE_ENC_QUANT_CLOSED;
+    e2 = xombe_enc_init(&m2, &cfg);
     cfg.dmr_quant = XOMBE_ENC_QUANT_OPEN;
     e1 = xombe_enc_init(&m1, &cfg);
-    e2 = xombe_enc_init(&m2, NULL);
     check(e1 && e2, "encoder init with each quantizer");
     if (!e1 || !e2)
         return;
@@ -629,8 +699,9 @@ static void test_encoder_dstar(void)
     check(e1 && e2 && e3 && e4, "encoder init with each output set");
     if (!e1 || !e2 || !e3 || !e4)
         return;
-    check(xombe_enc_delay(e1) == XOMBE_ENC_DELAY && xombe_enc_delay(e2) == XOMBE_ENC_DSTAR_DELAY &&
-              xombe_enc_delay(e3) == XOMBE_ENC_DSTAR_DELAY && lag > 0,
+    check(xombe_enc_delay(e1) == XOMBE_ENC_DELAY + NEURAL_DELAY &&
+              xombe_enc_delay(e2) == XOMBE_ENC_DSTAR_DELAY + NEURAL_DELAY &&
+              xombe_enc_delay(e3) == XOMBE_ENC_DSTAR_DELAY + NEURAL_DELAY && lag > 0,
           "the D-STAR output adds look-ahead to both outputs");
     for (n = 0; n < 100; n++) {
         test_signal(n, pcm);
@@ -639,13 +710,14 @@ static void test_encoder_dstar(void)
         r3 += xombe_enc_frame(e3, pcm, NULL, a3, d3);
         same &= !memcmp(n >= lag ? a1[n - lag] : silence, a2, XOMBE_FRAME_BYTES);
         silent &= !memcmp(a3, silence, XOMBE_FRAME_BYTES);
-        if (n >= XOMBE_ENC_DSTAR_DELAY)
+        if (n >= XOMBE_ENC_DSTAR_DELAY + NEURAL_DELAY)
             nulls += !memcmp(d2, dstar_null_frame, sizeof(d2)) + !memcmp(d3, dstar_null_frame, sizeof(d3));
         if (xombe_enc_frame(e4, pcm, NULL, NULL, d4))
             dtx_nulls += !memcmp(d4, dstar_null_frame, sizeof(d4));
     }
-    check(r1 == 100 - XOMBE_ENC_DELAY && r2 == 100 - XOMBE_ENC_DSTAR_DELAY && r3 == r2,
-          "both outputs share XOMBE_ENC_DSTAR_DELAY");
+    check(r1 == 100 - XOMBE_ENC_DELAY - NEURAL_DELAY && r2 == 100 - XOMBE_ENC_DSTAR_DELAY - NEURAL_DELAY &&
+              r3 == r2,
+          "both outputs share the D-STAR delay");
     check(same, "with D-STAR, the DMR output is the DMR-only one, delayed");
     check(silent, "an encoder without DMR writes DMR silence frames");
     check(nulls == 0, "with D-STAR DTX off, every D-STAR frame is a voice frame");
@@ -773,6 +845,7 @@ int main(void)
 #endif
 #if XOMBE_HAVE_ENCODER
     test_encoder();
+    test_encoder_suppressors();
     test_encoder_absent();
     test_encoder_bits();
     test_encoder_tone();

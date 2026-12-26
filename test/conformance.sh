@@ -86,9 +86,9 @@ echo "== encodes"
 enc=0
 for c in es1 es2 es3 sn10 ttsf ttsc ttsl; do
     for k in 0 1 2 3 4; do echo "$c.d$k"; done
-done | xargs -P $JOBS -I{} sh -c "\"$BUILD/xombe-enc\" \"$IN/{}.raw\" \"$OUT/e3/{}.amb\" || { echo 'xombe-enc failed for {}' >&2; exit 1; }" || enc=1
-for n in low5 hp5; do run "$BUILD/xombe-enc" "$VEC/e5/$n.raw" "$OUT/e5/$n.amb" || enc=1; done
-for n in glide mix saw150 tones; do run "$BUILD/xombe-enc" "$VEC/e7/$n.raw" "$OUT/e7/$n.amb" || enc=1; done
+done | xargs -P $JOBS -I{} sh -c "\"$BUILD/xombe-enc\" --ns classic \"$IN/{}.raw\" \"$OUT/e3/{}.amb\" || { echo 'xombe-enc failed for {}' >&2; exit 1; }" || enc=1
+for n in low5 hp5; do run "$BUILD/xombe-enc" --ns classic "$VEC/e5/$n.raw" "$OUT/e5/$n.amb" || enc=1; done
+for n in glide mix saw150 tones; do run "$BUILD/xombe-enc" --ns classic "$VEC/e7/$n.raw" "$OUT/e7/$n.amb" || enc=1; done
 record encodes $enc
 
 echo "== E1"
@@ -125,7 +125,7 @@ record E5 $?
 echo "== E6"
 e6=0
 run "$PY" "$ROOT/tools/e6.py" gen "$OUT/e6in" > /dev/null || e6=1
-for f in "$OUT"/e6in/*.raw; do run "$BUILD/xombe-enc" "$f" "$OUT/e6/$(basename "$f" .raw).amb" || e6=1; done
+for f in "$OUT"/e6in/*.raw; do run "$BUILD/xombe-enc" --ns classic "$f" "$OUT/e6/$(basename "$f" .raw).amb" || e6=1; done
 run "$PY" "$ROOT/tools/e6.py" check "$OUT/e6in/cases.json" "$OUT/e6" > "$OUT/e6.txt" || e6=1
 tail -2 "$OUT/e6.txt"
 run "$PY" "$ROOT/tools/e6.py" check pkg "$OUT/e7" > "$OUT/e6pkg.txt" || e6=1
