@@ -107,6 +107,10 @@ set(XOMBE_DSTARSRC src/dstar/fec.c src/dstar/params.c src/dstar/decoder.c src/co
 set(XOMBE_SOURCES ${XOMBE_COMMON} ${XOMBE_DEC} ${XOMBE_FECSRC})
 if(XOMBE_NEURAL)
   list(APPEND XOMBE_SOURCES src/nn/nn.c src/nn/voice.c src/nn/voice_weights.c)
+  if(XOMBE_SANITIZE)
+    # the matrix loops take most of the time of a sanitizer build without optimization
+    set_source_files_properties(src/nn/nn.c PROPERTIES COMPILE_OPTIONS -O2)
+  endif()
   if(XOMBE_ENCODER)
     list(APPEND XOMBE_SOURCES src/nn/denoise.c src/nn/denoise_weights.c)
   endif()

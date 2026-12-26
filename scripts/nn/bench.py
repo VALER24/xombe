@@ -4,8 +4,8 @@
 bench.py build                              writes the test sets (once)
 bench.py [options] NAME=ENCODER,DECODER...  scores each pair, command lines of xombe-enc and xombe-dec
 
-sets: dev, speakers and noises kept out of training, for choosing between builds; test, the clean_test and
-noise_test parts of MS-SNSD, only for final results. needs pesq, pystoi, visqol-python, and speechmos (DNSMOS)"""
+sets: dev, for choosing between builds, and test, only for final results. neither has a talker or a noise of the
+training data. their speech is from MS-SNSD and FLEURS, test has two languages that training does not. needs pesq, pystoi, visqol-python, and speechmos (DNSMOS)"""
 import argparse
 import glob
 import os
@@ -16,7 +16,8 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.signal import lfilter, resample_poly
 
-from common import FS, SNSD, dev_noise, dev_speech, fm_noise, read_raw, read_wav, wavs, work, write_raw
+from common import (FS, SNSD, dev_noise, dev_speech, fleurs, fm_noise, quiet_room, read_raw, read_wav, wavs, work,
+                    write_raw)
 
 CONDITIONS = {
     'clean': 'no noise', 'quiet': 'no noise, 15 dB lower', 'babble10': 'other talkers, 10 dB SNR',
@@ -41,16 +42,29 @@ def noise_files(split):
     return kinds
 
 
-def build(split, count):
-    rng = np.random.default_rng(5 if split == 'test' else 6)
-    speech = wavs('clean_test' if split == 'test' else 'clean_train')
+def talkers(split, rng):
+    """recordings for a set, one of each source at a time"""
+    mix = lambda p: [p[i] for i in rng.permutation(len(p))]
+
+    def usable(paths):
+        for p in paths:
+            x = read_wav(p)
+            if len(x) >= 3 * FS and ('audio' not in p or quiet_room(x)):
+                yield x
+
+    held = wavs('clean_test')
+    held = [held[i] for i in np.random.default_rng(5).permutation(len(held))]
+    f = mix(fleurs(split))
     if split == 'dev':
-        speech = [p for p in speech if dev_speech(p)]
+        return zip(*map(usable, (mix([p for p in wavs('clean_train') if dev_speech(p)]), held[:20], f)))
+    english = [p for p in f if 'en_us' in p]
+    return zip(*map(usable, (held[20:50], english, held[50:], [p for p in f if 'en_us' not in p])))
+
+
+def build(split, count):
+    rng = np.random.default_rng(8 if split == 'test' else 7)
     kinds, k = noise_files(split), 0
-    for i in rng.permutation(len(speech)):
-        x = read_wav(speech[i])
-        if len(x) < 3 * FS:
-            continue
+    for x in (x for group in talkers(split, rng) for x in group):
         x = np.concatenate([np.zeros(4000), x[:6 * FS], np.zeros(1600)])
         x *= 10 ** (-24 / 20) / active_level(x)
         x *= min(1, .95 / abs(x).max())
@@ -122,13 +136,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--set', default='dev', choices=('dev', 'test'))
     ap.add_argument('--dstar', action='store_true')
-    ap.add_argument('--clips', type=int, default=16)
+    ap.add_argument('--clips', type=int, default=99)
     ap.add_argument('--conditions', default=','.join(CONDITIONS))
     ap.add_argument('pairs', nargs='+')
     a = ap.parse_args()
     if a.pairs == ['build']:
-        build('test', 16)
-        build('dev', 16)
+        build('test', 24)
+        build('dev', 18)
         return
     conds = a.conditions.split(',')
     with ProcessPoolExecutor() as ex:

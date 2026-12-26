@@ -12,7 +12,7 @@ import time
 import numpy as np
 import torch
 import torch.nn as nn
-from scipy.signal import lfilter
+from scipy.signal import fftconvolve, lfilter
 
 from common import FS, Corpus, fm_noise
 
@@ -77,24 +77,38 @@ def tilt(x, s, rng):
     return lfilter([1, b[0], b[1]], [1, a[0], a[1]], x)
 
 
+def room(x, rng):
+    """a small room's echoes, part of the speech that is to be kept"""
+    n = int(rng.uniform(.03, .25) * FS)
+    h = rng.standard_normal(n) * np.exp(-6.9 * np.arange(n) / n)
+    h *= rng.uniform(.05, .5) / np.sqrt((h ** 2).sum())
+    h[0] = 1
+    return fftconvolve(x, h)[:len(x)]
+
+
 def speech_track(speech, n, rng):
-    s = np.zeros(n, np.float32)
+    """utterances of different talkers, microphones, rooms, and levels"""
+    s = np.zeros(n)
     p = rng.integers(0, 6000)
     while p < n:
-        u = speech.pick(rng)
-        if rng.random() < .3: # pitch and speed
-            u = np.interp(np.arange(0, len(u) - 1, rng.uniform(.88, 1.14)), np.arange(len(u)), u)
+        u = speech.pick(rng)[:rng.integers(8000, 64000)]
+        if rng.random() < .5: # pitch and speed
+            u = np.interp(np.arange(0, len(u) - 1, rng.uniform(.8, 1.25)), np.arange(len(u)), u)
+        if rng.random() < .3:
+            u = room(u, rng)
+        u = tilt(u, .45, rng)
+        u *= 10 ** (rng.uniform(-12, 0) / 20) / (np.sqrt((u ** 2).mean()) + 1e-3)
         k = min(len(u), n - p)
         s[p:p + k] = u[:k]
         p += k + rng.integers(0, 12000)
-    return tilt(s, .35, rng)
+    return s
 
 
 def example(speech, noise, n, rng):
     """returns (noisy, clean)"""
     s = speech_track(speech, n, rng)
     rms = np.sqrt((s ** 2).mean() / max(.1, (abs(s) > .02 * abs(s).max()).mean())) + 1e-6
-    g = 10 ** (rng.uniform(-38, -14) / 20)
+    g = 10 ** (rng.uniform(-48, -14) / 20)
     s = s * g / rms
     below = lambda db: g * 10 ** (-db / 20)
     t = np.arange(n) / FS
@@ -151,7 +165,7 @@ def spectral_loss(S, E, B):
     top = ps.sum(-1).amax(1)[:, None, None]
     d = (ps / top) ** .15 - (pe / top) ** .15
     b = torch.log10(ps @ B / top + 10 ** -4.5) - torch.log10(pe @ B / top + 10 ** -4.5)
-    return (d ** 2 * (1 + 1.5 * (d > 0))).mean() * 30 + (b.abs() * (1 + .5 * (b > 0))).mean()
+    return (d ** 2 * (1 + 3 * (d > 0))).mean() * 30 + (b.abs() * (1 + 1.5 * (b > 0))).mean()
 
 
 def main():
@@ -160,7 +174,8 @@ def main():
     rate = float(os.environ.get('LR', '2e-3'))
     torch.set_flush_denormal(True)
     q = mp.Queue(8)
-    mp.Process(target=generate, args=(int(time.time()), 24, 5 * FS, q), daemon=True).start()
+    for i in range(2):
+        mp.Process(target=generate, args=(int(time.time()) + i, 15, 8 * FS, q), daemon=True).start()
     torch.set_num_threads(max(1, os.cpu_count() - 1))
     net = load(out) if os.path.exists(out) else Net(int(os.environ.get('SIZE', '128')))
     opt = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-3)

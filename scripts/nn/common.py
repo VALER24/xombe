@@ -2,6 +2,7 @@
 
 XOMBE_NN_WORK   work directory for data sets, models, and results (default ./nn-work)
 MS_SNSD         checkout of https://github.com/microsoft/MS-SNSD (default $XOMBE_NN_WORK/MS-SNSD)
+FLEURS          directory with languages of Google's FLEURS, as unpacked (default $XOMBE_NN_WORK/fleurs)
 """
 import glob
 import os
@@ -14,6 +15,8 @@ from scipy.signal import lfilter
 FS = 8000
 WORK = os.environ.get('XOMBE_NN_WORK', 'nn-work')
 SNSD = os.environ.get('MS_SNSD', os.path.join(WORK, 'MS-SNSD'))
+
+FLEURS = os.environ.get('FLEURS', os.path.join(WORK, 'fleurs'))
 
 
 def work(*p):
@@ -53,6 +56,26 @@ def dev_noise(path):
     return zlib.crc32(os.path.basename(path).encode()) % 6 == 1
 
 
+def fleurs(split):
+    """split train: every language but en_us, pt_br, and sw_ke, whatever the split, and en_us train. dev: en_us dev.
+    test: en_us test, pt_br, and sw_ke"""
+    out = []
+    for p in sorted(glob.glob(os.path.join(FLEURS, '**', 'audio', '*', '*.wav'), recursive=True)):
+        part, lang = p.split(os.sep)[-2], p.split(os.sep)[-4]
+        s = part if lang == 'en_us' else 'test' if lang in ('pt_br', 'sw_ke') else 'train'
+        if s == split:
+            out.append(p)
+    if not out:
+        raise SystemExit('no FLEURS recordings in %s, set FLEURS' % FLEURS)
+    return out
+
+
+def quiet_room(x):
+    """clean enough to be a training target: 40 dB between its loud and its quietest frames, not clipped"""
+    e = np.sort((x[:len(x) // 160 * 160].reshape(-1, 160) ** 2).mean(1))
+    return len(e) > 50 and e[-len(e) // 10] > 1e4 * e[len(e) // 20] and abs(x).max() < .99
+
+
 def wavs(folder):
     p = sorted(glob.glob(os.path.join(SNSD, folder, '*.wav')))
     if not p:
@@ -71,12 +94,11 @@ def fm_noise(n, rng):
 
 
 class Corpus:
-    """clips of clean.npz or noise.npz (prepare.py) as float arrays"""
+    """clips of the speech or noise that prepare.py packed, as float arrays"""
 
     def __init__(self, name):
-        z = np.load(work(name + '.npz'))
-        self.x = z['x']
-        self.start = np.concatenate([[0], np.cumsum(z['l'])])
+        self.x = np.load(work(name + '.npy'), mmap_mode='r')
+        self.start = np.concatenate([[0], np.cumsum(np.load(work(name + '_lengths.npy')))])
 
     def pick(self, rng):
         i = rng.integers(len(self.start) - 1)

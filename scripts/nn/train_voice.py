@@ -2,7 +2,8 @@
 """train_voice.py MODEL.pt MINUTES DATA.npz...: trains the decoder's voice model on the output of voice_data.py,
 resuming MODEL.pt if it exists. MODEL.pt keeps the best validation score, the latest weights go to MODEL.pt.last
 
-LR (default 2e-3) is the peak learning rate, PQ (default 0.3) the weight of the PESQ loss"""
+LR (default 2e-3) is the peak learning rate, PQ (default 0.3) the weight of the PESQ loss, COLOUR
+(default 0.5) that of the long-term spectrum"""
 import os
 import sys
 import time
@@ -36,9 +37,18 @@ def spectral_loss(s, y):
     return total / 3
 
 
+def colour_loss(s, y):
+    """difference of the long-term spectra. PESQ forgives a constant equalization, listeners do not"""
+    a, b = (torch.stft(x, 256, 64, window=torch.hann_window(256), return_complex=True, center=False).abs()[:, 4:116]
+            for x in (s, y))
+    a, b = (fn.avg_pool1d((x ** 2).mean(-1)[:, None], 8, 4) for x in (a, b))
+    return (torch.log(a + 1) - torch.log(b + 1)).abs().mean()
+
+
 def main():
     out, minutes, data = sys.argv[1], float(sys.argv[2]), [np.load(p) for p in sys.argv[3:]]
     rate, pq = float(os.environ.get('LR', '2e-3')), float(os.environ.get('PQ', '.3'))
+    colour = float(os.environ.get('COLOUR', '.5'))
     F, K, s = (np.concatenate([d[k] for d in data]) for k in ('F', 'K', 's'))
     f = torch.tensor(np.stack([features(x) for x in F]))
     F, K, s = torch.tensor(F), torch.tensor(K), torch.tensor(s)
@@ -54,7 +64,8 @@ def main():
         gh, gn, v = net(f[i, t:t + T], voicing(a))
         y = synth(a, K[i, t:t + T], gh, gn, v, torch.rand(len(a), T * HALF) - .5)
         x, y = x[:, WARMUP:], y[:, WARMUP:]
-        return spectral_loss(x, y) + pq * (4.5 - pesq(x, y)).mean() + .002 * (gh ** 2 + gn ** 2).mean()
+        e = spectral_loss(x, y) + colour * colour_loss(x, y)
+        return e + pq * (4.5 - pesq(x, y)).mean() + .002 * (gh ** 2 + gn ** 2).mean()
 
     def validate():
         with torch.no_grad():
