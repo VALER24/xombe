@@ -115,6 +115,7 @@ struct xombe_dec {
     xombe_fec fec; /* for the frame calls */
 #if XOMBE_HAVE_NEURAL
     xombe_nn_state vm; /* nn/voice.h */
+    uint32_t loose;    /* random state of the harmonics' phases */
 #endif
 #if XOMBE_HAVE_DSTAR
     xombe_dsd_logic ds;

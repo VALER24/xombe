@@ -3,7 +3,8 @@
 ## unreleased
 
 - decoder: neural voice model, on by default in float builds
-  (`xombe_dec_set_voice`, `xombe-dec --voice`)
+  (`xombe_dec_set_voice`, `xombe-dec --voice`). its harmonics above 700 Hz get
+  small random phase offsets, which takes away some of the buzz
 - encoder: neural noise suppressor, on by default in float builds. it adds one
   frame of delay, ask `xombe_enc_delay` (`cfg.ns`, `xombe-enc --ns`)
 - encoder: spectral targets of both half-frames are fitted jointly to what the

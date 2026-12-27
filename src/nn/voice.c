@@ -89,13 +89,40 @@ static float wave_at(const float *tab, float th)
     return b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - d + f * (3.0f * (b - c) + d - a)));
 }
 
+/* real voices do not repeat exactly from one pitch period to the next, less so at higher frequencies. harmonics with
+   the set's phases alone pulse more sharply there than speech does, which sounds buzzy, so each half-frame moves
+   them at random, from not at all at LOOSE_LO to LOOSE_RAD (standard deviation) at LOOSE_HI (cycles per sample) */
+#define LOOSE_LO 0.0875f  /* 700 Hz */
+#define LOOSE_HI 0.3125f  /* 2500 Hz */
+#define LOOSE_RAD 0.8f
+
+static void loosen(xombe_dec *d, xombe_set *s)
+{
+    int l, k;
+    for (l = 1; l <= XOMBE_LMAX; l++) {
+        float w = ((float)l * s->f0 - LOOSE_LO) / (LOOSE_HI - LOOSE_LO), u = -2.0f;
+        for (k = 0; k < 4; k++) {
+            d->loose = d->loose * 1664525u + 1013904223u;
+            u += (float)(d->loose >> 16) / 65536.0f;
+        }
+        if (w > 0.0f)
+            s->phi[l] += LOOSE_RAD * 1.7320508f * (w < 1.0f ? w : 1.0f) * u; /* u has variance 1/3 */
+    }
+}
+
 void xombe__voice_harmonics(xombe_dec *d, const xombe_set *s, const float *A, int voiced, int N, float *out)
 {
     float cur[WT_SIZE], fp = d->prev_f0, fc = s->f0, fs, fe, ph = d->pitch_phase, rate = 1.0f, h, pn;
     uint8_t all[XOMBE_LMAX + 1];
     int n;
     memset(all, 1, sizeof(all));
-    xombe__dk_wavetable(s, A, all, cur);
+    if (s->cls == XOMBE_CLASS_VOICE) {
+        xombe_set q = *s;
+        loosen(d, &q);
+        xombe__dk_wavetable(&q, A, all, cur);
+    } else {
+        xombe__dk_wavetable(s, A, all, cur);
+    }
     if (d->prev_voiced && voiced) {
         fs = fp;
         fe = fc;
