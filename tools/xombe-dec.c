@@ -23,6 +23,8 @@ static void usage(FILE *f, int status)
             "  --stream         AMBE+2 JSONL stream IN.jsonl[.gz], one half call per line\n"
             "options:\n"
             "  --lost LIST      frames lost, e.g. 3,10-12 (XOMBE_FLAG_LOST)\n"
+            "  --voice neural|classic\n"
+            "                      voice synthesis (default neural if built, --conformance-noise is classic)\n"
             "  --conformance-noise\n"
             "                   noise source that reproduces the test vectors (default: production source)\n"
             "  --decisions      per-frame decisions to stderr: 'n class conceal run mute e0 e1 bf hb', mute: the\n"
@@ -110,7 +112,7 @@ static int run_stream(const char *path, const char *out_path, int conformance, i
 int main(int argc, char **argv)
 {
     enum io_format fmt = IO_AMB;
-    int conformance = 0, show = 0, stream = 0, dstar = 0, np = 0, nfmt = 0, i, ok = 1, got;
+    int conformance = 0, show = 0, stream = 0, dstar = 0, voice = -1, np = 0, nfmt = 0, i, ok = 1, got;
     io_frames lost = {NULL, 0};
     const char *paths[2];
     FILE *in, *out;
@@ -140,6 +142,11 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--lost") && i + 1 < argc) {
             if (!io_frames_parse(argv[++i], &lost))
                 io_fail(": not a frame list (e.g. 3,10-12)", argv[i]);
+        } else if (!strcmp(a, "--voice") && i + 1 < argc) {
+            a = argv[++i];
+            voice = !strcmp(a, "neural") ? XOMBE_VOICE_NEURAL : !strcmp(a, "classic") ? XOMBE_VOICE_CLASSIC : -1;
+            if (voice < 0)
+                usage(stderr, 2);
         } else if (!strcmp(a, "--conformance-noise"))
             conformance = 1;
         else if (!strcmp(a, "--decisions"))
@@ -176,6 +183,8 @@ int main(int argc, char **argv)
     dec = xombe_dec_init(&mem, dstar ? XOMBE_DSTAR : XOMBE_DMR);
     if (conformance)
         xombe_dec_set_noise(dec, XOMBE_NOISE_CONFORMANCE, 0);
+    if (voice >= 0 && xombe_dec_set_voice(dec, (enum xombe_voice)voice) < 0)
+        io_fail("--voice neural: not in this build", NULL);
     for (;;) {
         uint8_t bits[XOMBE_BITS_BYTES], air[IO_AIR_RECORD];
         int16_t pcm[160];

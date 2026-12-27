@@ -119,11 +119,11 @@ def make_paths(build, raw, od):
     b = os.path.splitext(os.path.basename(raw))[0]
     p = lambda ext: os.path.join(od, b + ext)
     E, D, X = tool(build, 'xombe-enc'), tool(build, 'xombe-dec'), tool(build, 'xombe-xc')
-    run([E, '--air', raw, p('.r33')])
+    run([E, '--ns', 'classic', '--air', raw, p('.r33')])
     run([D, '--conformance-noise', '--air', p('.r33'), p('.a2.raw')])
-    run([E, '--dstar', raw, p('.dstar')])
+    run([E, '--ns', 'classic', '--dstar', raw, p('.dstar')])
     run([D, '--conformance-noise', '--dstar', p('.dstar'), p('.ds.raw')])
-    run([E, '--dual', p('.dual.dstar'), raw, p('.dual.amb')])
+    run([E, '--ns', 'classic', '--dual', p('.dual.dstar'), raw, p('.dual.amb')])
     run([D, '--conformance-noise', '--dstar', p('.dual.dstar'), p('.dual.raw')])
     run([X, p('.r33'), p('.a2ds.dstar')])
     run([D, '--conformance-noise', '--dstar', p('.a2ds.dstar'), p('.a2ds.raw')])
@@ -227,7 +227,7 @@ def tones(build, od, clips):
         s = c['segments'][0]
         kind = 'ds163' if name == 'ds_163' else 'voice' if s['id'] in KNOX or s['id'] == 163 else 'tone'
         ds, r33, xds = (os.path.join(od, name + e) for e in ('.dstar', '.r33', '.xc.dstar'))
-        run([E, '--dstar', raw, ds])
+        run([E, '--ns', 'classic', '--dstar', raw, ds])
         run([D, '--conformance-noise', '--dstar', ds, ds + '.raw'])
         x, y = read_raw(raw), read_raw(ds + '.raw')
         ids = tone_ids(build, ds)
@@ -259,7 +259,7 @@ def tones(build, od, clips):
         xdesc, xerr = '-', []
         if kind != 'ds163':
             # from AMBE+2: tone frames keep the ID, Knox tones become voice frames
-            run([E, '--air', raw, r33])
+            run([E, '--ns', 'classic', '--air', raw, r33])
             run([X, r33, xds])
             run([D, '--conformance-noise', '--dstar', xds, xds + '.raw'])
             xids = tone_ids(build, xds)
@@ -285,7 +285,7 @@ def tones(build, od, clips):
     bad = []
     for raw in clips:
         ds = os.path.join(od, 'speech_' + os.path.basename(raw) + '.dstar')
-        run([E, '--dstar', raw, ds])
+        run([E, '--ns', 'classic', '--dstar', raw, ds])
         n = sum(i is not None for i in tone_ids(build, ds))
         if n:
             bad.append((os.path.basename(raw), n))

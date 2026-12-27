@@ -15,6 +15,10 @@ typedef struct {
     float re, im;
 } xombe_cpx;
 
+#if XOMBE_HAVE_NEURAL
+#include "nn/denoise.h" /* xombe_nn_state, xombe_denoise */
+#endif
+
 /* per-stage taps for tests (test/trace_dump.c), each passes n values and their f0 */
 enum xombe_stage {
     XOMBE_STAGE_DEQUANT,  /* a[1..L] after dequantization */
@@ -93,6 +97,7 @@ typedef struct {
 
 struct xombe_dec {
     xombe_dec_core c;
+    int voice; /* enum xombe_voice */
     const struct xombe_dec_ops *ops; /* the codec's frame logic */
     int second_half_next; /* 1 between the two half calls of a frame */
     int err_t, err_1;     /* error counts of the next *_bits frame, xombe_dec_set_errors or the FEC */
@@ -108,6 +113,10 @@ struct xombe_dec {
     int noise_mode;
     xombe_hpf hpf;
     xombe_fec fec; /* for the frame calls */
+#if XOMBE_HAVE_NEURAL
+    xombe_nn_state vm; /* nn/voice.h */
+    uint32_t loose;    /* random state of the harmonics' phases */
+#endif
 #if XOMBE_HAVE_DSTAR
     xombe_dsd_logic ds;
 #endif
@@ -169,6 +178,14 @@ typedef struct {
 
 struct xombe_enc {
     xombe_enc_cfg cfg;
+    int ns; /* the classic suppressor is on */
+    int predelay; /* frames the input waits ahead of the analysis: 1 with the neural suppressor, else 0 */
+#if XOMBE_HAVE_NEURAL
+    xombe_denoise dn;
+    float dn_floor;
+    int16_t held[XOMBE_FRAME]; /* the input frame dn returns next */
+    int held_ready;
+#endif
     float ns_strength, voicing_scale; /* cfg's, as fractions */
     int calls;      /* counted up to the delay */
     int lookahead;  /* XOMBE_ENC_LOOKAHEAD with the D-STAR output, else 0 */
@@ -206,7 +223,7 @@ struct xombe_enc {
     int cn_ready, cn_updates;
     xombe_cpx tone_spec[XOMBE_TONE_FFT / 2 + 1]; /* scratch, not carried between frames */
     int tone_prev_id, tone_confirmed, tone_hold_used, tone_last_id, tone_last_ad;
-    uint8_t tone_req[XOMBE_ENC_DELAY + XOMBE_ENC_LOOKAHEAD + 1][2]; /* forced tone ID (0: none) and AD of each
+    uint8_t tone_req[XOMBE_ENC_DELAY + XOMBE_ENC_LOOKAHEAD + 2][2]; /* forced tone ID (0: none) and AD of each
                                                                       input frame in the delay, newest first */
     xombe_pred pi; /* AMBE+2 back end's prediction memory */
     xombe_tap_fn tap;

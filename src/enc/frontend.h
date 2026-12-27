@@ -54,14 +54,15 @@ typedef struct {
     /* in, from phase B */
     int no_band_voiced[2]; /* per half: no band clearly voiced, noise update input when primary */
     uint8_t vbin[XOMBE_NS_BINS]; /* voicing at each suppression bin centre, both halves,
-                                    needed only when cfg.ns */
+                                    needed only when e->ns */
     xombe_ns_mem *mem;     /* back end's own gain smoothing memory */
-    /* out, from phase C when cfg.ns: per-half suppression gains */
+    /* out, from phase C when e->ns: per-half suppression gains */
     float G1[XOMBE_NS_BINS], G2[XOMBE_NS_BINS];
 } xombe_be_ns;
 
 /* returns 1 once a frame is ready to encode, after XOMBE_ENC_DELAY + e->lookahead calls */
-int xombe__fe_push(xombe_enc *e, const int16_t pcm[XOMBE_FRAME]);
+/* pcm: the unprocessed input, clean: the same frame after the neural suppressor for the analysis, NULL without it */
+int xombe__fe_push(xombe_enc *e, const int16_t pcm[XOMBE_FRAME], const float *clean);
 /* unfiltered input from the start of the frame `back` frames before the newest (0 = newest, the encoded frame is
    XOMBE_ENC_DELAY + e->lookahead back), XOMBE_ENC_RAW_LEAD samples of history before the oldest */
 const int16_t *xombe__fe_raw(const xombe_enc *e, int back);

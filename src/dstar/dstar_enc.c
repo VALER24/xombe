@@ -101,7 +101,7 @@ void xombe__ds_enc_voicing(xombe_enc *e, xombe_fe_frame *a, xombe_be_ns *ns)
     }
     ns->no_band_voiced[0] = ns->no_band_voiced[1] = fr->no_band_voiced;
     ns->mem = &s->ns_mem;
-    if (e->cfg.ns)
+    if (e->ns)
         xombe__ns_bin_voicing(fr->V, 0, ns->vbin);
 }
 
@@ -152,6 +152,8 @@ void xombe__ds_enc_frame(xombe_enc *e, const xombe_fe_frame *a, const xombe_be_n
     const xombe_ds_enc_frame *fr = &s->fr;
     float at[XOMBE_LMAX + 1];
     int b[9];
+    if (!fr->voice)
+        s->f_prev = 0.0f;
     if (fr->cls == XOMBE_DS_CLS_KNOX) { /* voice frame from the tone table, no VAD gate or suppression */
         int k;
         for (k = 0; s->tones.knox[k].id != -fr->tone.T; k++)
@@ -172,8 +174,14 @@ void xombe__ds_enc_frame(xombe_enc *e, const xombe_fe_frame *a, const xombe_be_n
         }
         return;
     }
-    XOMBE_PF(14, xombe__ds_enc_targets(&a->S2, a->win_sum2, fr->f0, fr->L, e->cfg.ns ? ns->G2 : NULL, fr->V,
+    XOMBE_PF(14, xombe__ds_enc_targets(&a->S2, a->win_sum2, fr->f0, fr->L, e->ns ? ns->G2 : NULL, fr->V,
                                        at));
+    if (s->f_prev > 0.0f) {
+        float t1[XOMBE_LMAX + 1];
+        xombe__ds_enc_targets(&a->S1, a->win_sum2, fr->f0, fr->L, e->ns ? ns->G1 : NULL, fr->V, t1);
+        xombe__enc_joint_halves(at, t1, s->mirror.a, s->f_prev, fr->L, fr->f0);
+    }
+    s->f_prev = fr->f0;
     xombe__ds_enc_amps(s, fr->b0, fr->b1, at, b);
     xombe__ds_fields_bits(b, out);
 }

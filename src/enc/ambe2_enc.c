@@ -89,16 +89,29 @@ static void emit_quantized(xombe_enc *e, int silence, int L, float target[XOMBE_
     }
 }
 
+static void half_targets(const xombe_enc *e, const xombe_spec *S, const float *G, const xombe_fe_frame *a, int L,
+                         float f0, const uint8_t v2[8], float *t)
+{
+    float Pw[XOMBE_SPEC_BINS];
+    xombe__kern_bin_power(S, a->win_sum2, Pw);
+    xombe__enc_integrate(Pw, L, f0, t);
+    xombe__enc_hf_precomp(t, L, f0);
+    if (e->ns)
+        xombe__ns_apply_voice(G, t, L, f0, v2);
+}
+
 static void emit_voice(xombe_enc *e, const xombe_fe_frame *a, const xombe_a2_frame *f, const xombe_be_ns *ns,
                        int b[9], uint8_t d[49])
 {
-    float f0 = xombe__w0[b[0]], Pw[XOMBE_SPEC_BINS], target[XOMBE_LMAX + 1];
+    float f0 = xombe__w0[b[0]], target[XOMBE_LMAX + 1], t1[XOMBE_LMAX + 1];
     int L = xombe__lt[b[0]];
-    xombe__kern_bin_power(&a->S2, a->win_sum2, Pw);
-    xombe__enc_integrate(Pw, L, f0, target);
-    xombe__enc_hf_precomp(target, L, f0);
-    if (e->cfg.ns)
-        xombe__ns_apply_voice(ns->G2, target, L, f0, f->v2);
+    half_targets(e, &a->S2, ns->G2, a, L, f0, f->v2, target);
+    /* unvoiced frames keep their own target: noise has no course between halves to follow */
+    if (e->cfg.dmr_quant == XOMBE_ENC_QUANT_CLOSED && e->pi.cls == XOMBE_CLASS_VOICE &&
+        xombe__count_voiced(f->v2) > 0) {
+        half_targets(e, &a->S1, ns->G1, a, L, f0, f->v2, t1);
+        xombe__enc_joint_halves(target, t1, e->pi.a, e->pi.f0, L, f0);
+    }
     emit_quantized(e, 0, L, target, b, f->v2, d);
 }
 
@@ -108,7 +121,7 @@ static void emit_silence(xombe_enc *e, uint8_t d[49])
     float target[XOMBE_LMAX + 1];
     int b[9];
     xombe__cn_targets(e, target);
-    if (e->cfg.ns)
+    if (e->ns)
         xombe__ns_apply_silence(e, target, XOMBE_SILENCE_L, XOMBE_SILENCE_F0);
     b[0] = XOMBE_SILENCE_B0;
     b[1] = XOMBE_SILENCE_B1;
@@ -126,7 +139,7 @@ void xombe__a2_voicing(xombe_enc *e, xombe_fe_frame *a, xombe_a2_frame *f, xombe
     ns->no_band_voiced[0] = !any_above_half(f->soft1);
     ns->no_band_voiced[1] = !any_above_half(f->soft2);
     ns->mem = &e->ns_mem;
-    if (e->cfg.ns)
+    if (e->ns)
         xombe__ns_bin_voicing(f->v2, 1, ns->vbin);
 }
 

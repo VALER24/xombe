@@ -6,6 +6,8 @@
 #cmakedefine01 XOMBE_HAVE_DSTAR
 /* encoder and decoder kernels: 0 float, 1 fixed point (XOMBE_KERNELS=q15) */
 #cmakedefine01 XOMBE_KERNELS_Q15
+/* neural noise suppressor and voice model (XOMBE_NEURAL, float kernels only) */
+#cmakedefine01 XOMBE_HAVE_NEURAL
 
 /* marks the public functions. on Windows: xombe_EXPORTS (set by CMake) while building the DLL, XOMBE_SHARED
    (set by the xombe::xombe target and xombe.pc) in its consumers, neither for the static library */

@@ -68,7 +68,7 @@ static int frame_base(const xombe_enc *e)
 
 /* pitch analyses sit in a ring of XOMBE_ENC_DELAY slots, the tracked frame is the oldest, whose slot the next
    call overwrites. its period goes to e->period[0], the encoded frame is e->lookahead older */
-int xombe__fe_push(xombe_enc *e, const int16_t pcm[XOMBE_FRAME])
+int xombe__fe_push(xombe_enc *e, const int16_t pcm[XOMBE_FRAME], const float *clean)
 {
     int k = e->calls;
     int i;
@@ -76,7 +76,7 @@ int xombe__fe_push(xombe_enc *e, const int16_t pcm[XOMBE_FRAME])
     memmove(e->xh, e->xh + FRAME, sizeof(float) * (XOMBE_ENC_BUF - FRAME));
     for (i = 0; i < FRAME; i++) {
         e->raw[XOMBE_ENC_RAW_LEAD + XOMBE_ENC_RAW - FRAME + i] = pcm[i];
-        e->xh[XOMBE_ENC_BUF - FRAME + i] = xombe__hpf_step(&e->hpf, (float)pcm[i]);
+        e->xh[XOMBE_ENC_BUF - FRAME + i] = xombe__hpf_step(&e->hpf, clean ? clean[i] : (float)pcm[i]);
     }
     if (k < XOMBE_ENC_DELAY + e->lookahead)
         e->calls++;
@@ -146,7 +146,7 @@ const xombe_lf_spec *xombe__fe_s2_prepared(xombe_enc *e, xombe_fe_frame *a)
 
 void xombe__fe_background(xombe_enc *e, const xombe_fe_frame *a, xombe_be_ns *be[XOMBE_BE_COUNT])
 {
-    if (e->cfg.ns) {
+    if (e->ns) {
         float X1[XOMBE_NS_BINS], X2[XOMBE_NS_BINS];
         const xombe_be_ns *primary = be[XOMBE_BE_AMBE2] ? be[XOMBE_BE_AMBE2] : be[XOMBE_BE_DSTAR];
         int i;

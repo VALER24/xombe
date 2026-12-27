@@ -14,6 +14,8 @@
      XOMBE_HAVE_DSTAR    the D-STAR codec and the transcoders (XOMBE_DSTAR, default on). without it an init for
                          XOMBE_DSTAR returns NULL
      XOMBE_KERNELS_Q15   fixed-point kernels (XOMBE_KERNELS=q15), larger encoder state
+     XOMBE_HAVE_NEURAL   the neural noise suppressor and voice model (XOMBE_NEURAL, default on with float
+                         kernels, not available with q15)
    the decoder and the FEC are always built
 
    frames: a frame is the 72-bit channel frame as sent, XOMBE_FRAME_BYTES bytes MSB first, FEC included: DMR's
@@ -146,7 +148,11 @@ XOMBE_API unsigned xombe_fec_decode(xombe_fec *f, const uint8_t frame[XOMBE_FRAM
    D-STAR: classes voice, tone, or null frame (b0 124 or 125, and the DTX fill b0 127, ff x 9). a bad voice frame
    repeats the last played set, a high running error rate mutes */
 typedef struct xombe_dec xombe_dec;
+#if XOMBE_HAVE_NEURAL
+#define XOMBE_DEC_SIZE (5248 + 1024)
+#else
 #define XOMBE_DEC_SIZE 5248
+#endif
 typedef union {
     int64_t align_i;
     void *align_p;
@@ -160,7 +166,19 @@ static inline xombe_dec *xombe_dec_init(void *mem, enum xombe_codec codec)
 {
     return codec == XOMBE_DMR ? xombe__dec_init_dmr(mem) : codec == XOMBE_DSTAR ? xombe__dec_init_dstar(mem) : NULL;
 }
+/* how voice is synthesized from the decoded parameters
+   CLASSIC: as AMBE+2 decoders do, each band either harmonics or noise
+   NEURAL: a small recurrent network predicts the spectral detail and the mix of harmonics and noise the quantizer
+   lost, per 10 ms, from past and current frames. no added delay. init selects it when built (XOMBE_HAVE_NEURAL)
+   tones, silence frames, and concealment decisions are the same in both */
+enum xombe_voice {
+    XOMBE_VOICE_CLASSIC = 0,
+    XOMBE_VOICE_NEURAL = 1
+};
+/* call before the first frame, after any xombe_dec_set_noise. returns 0, -1 for a voice not built or unknown */
+XOMBE_API int xombe_dec_set_voice(xombe_dec *d, enum xombe_voice voice);
 /* noise source and its seed (0: default), restarts the source. init sets XOMBE_NOISE_PRODUCTION, seed 0.
+   XOMBE_NOISE_CONFORMANCE also selects XOMBE_VOICE_CLASSIC, which the test vectors are for.
    call before the first frame, returns 0, -1 for an unknown mode */
 XOMBE_API int xombe_dec_set_noise(xombe_dec *d, enum xombe_noise_mode mode, uint32_t seed);
 /* flags: 0 or XOMBE_FLAG_LOST. writes 160 samples, returns 1. after an unpaired first half it only ends that
@@ -198,14 +216,21 @@ static inline int xombe_tone_frame(enum xombe_codec codec, int id, int ad, uint8
 #define XOMBE_ENC_DMR 0x1u
 #define XOMBE_ENC_DSTAR 0x2u
 
+/* noise suppressors, xombe_enc_cfg.ns */
+#define XOMBE_ENC_NS_OFF 0
+#define XOMBE_ENC_NS_CLASSIC 1 /* spectral, on the encoder's own analysis */
+#define XOMBE_ENC_NS_NEURAL 2  /* recurrent network ahead of the whole analysis: background and FM noise, hum, CTCSS
+                                  tones. one more frame of delay, needs XOMBE_HAVE_NEURAL */
+
 /* DMR amplitude quantizers, xombe_enc_cfg.dmr_quant */
 #define XOMBE_ENC_QUANT_CLOSED 0 /* weighted closed-loop search, better quality */
 #define XOMBE_ENC_QUANT_OPEN 1   /* open loop, faster */
 
 #if XOMBE_HAVE_ENCODER
-/* encoder delay, frames: DMR alone, and with the D-STAR output on. D-STAR's tone rules look one frame further
-   ahead than the pitch tracker (a tone-in-noise frame needs the next frame's tone decision). both outputs share
-   the delay: with both on the DMR frames are those of a DMR-only encoder, one call later */
+/* encoder delay, frames: DMR alone, and with the D-STAR output on, each one more with XOMBE_ENC_NS_NEURAL.
+   D-STAR's tone rules look one frame further ahead than the pitch tracker (a tone-in-noise frame needs the next
+   frame's tone decision). both outputs share the delay: with both on the DMR frames are those of a DMR-only
+   encoder, one call later */
 #define XOMBE_ENC_DELAY 3
 #define XOMBE_ENC_DSTAR_DELAY (XOMBE_ENC_DELAY + 1)
 
@@ -221,6 +246,8 @@ typedef struct xombe_enc xombe_enc;
 #endif
 #if XOMBE_KERNELS_Q15
 #define XOMBE_ENC_SIZE (39424 + XOMBE_ENC_DSTAR_SIZE + XOMBE_ENC_CQ_SIZE)
+#elif XOMBE_HAVE_NEURAL
+#define XOMBE_ENC_SIZE (25088 + 4352 + XOMBE_ENC_DSTAR_SIZE + XOMBE_ENC_CQ_SIZE)
 #else
 #define XOMBE_ENC_SIZE (25088 + XOMBE_ENC_DSTAR_SIZE + XOMBE_ENC_CQ_SIZE)
 #endif
@@ -232,7 +259,7 @@ typedef union {
 
 /* xombe_enc_cfg_default's values in parentheses, flags are on when nonzero */
 typedef struct {
-    int ns;                     /* noise suppression (on) */
+    int ns;                     /* noise suppression, XOMBE_ENC_NS_* (NEURAL when built, else CLASSIC) */
     int ns_strength_permille;   /* noise suppression strength, 0..1000 (500) */
     int tones;                  /* tone detection, both outputs (on) */
     int voicing_scale_permille; /* voicing decision scale, > 0 (350, 600 is less heavily voiced) */
@@ -254,9 +281,9 @@ XOMBE_API void xombe_enc_cfg_default(xombe_enc_cfg *cfg);
 XOMBE_API size_t xombe_enc_size(void);
 /* cfg NULL: the defaults, cfg is copied. returns NULL if mem is NULL or cfg is invalid: ns_strength_permille
    outside 0..1000, voicing_scale_permille <= 0, an unknown outputs bit, XOMBE_ENC_DSTAR without
-   XOMBE_HAVE_DSTAR, or an unknown dmr_quant */
+   XOMBE_HAVE_DSTAR, an unknown dmr_quant, or a suppressor not built */
 XOMBE_API xombe_enc *xombe_enc_init(void *mem, const xombe_enc_cfg *cfg);
-/* XOMBE_ENC_DELAY, or XOMBE_ENC_DSTAR_DELAY when the D-STAR output is on */
+/* XOMBE_ENC_DELAY, or XOMBE_ENC_DSTAR_DELAY when the D-STAR output is on, plus 1 with XOMBE_ENC_NS_NEURAL */
 XOMBE_API int xombe_enc_delay(const xombe_enc *e);
 /* returns 1 when the frames hold the input xombe_enc_delay(e) calls earlier, else 0. pcm NULL: 160 zeros, at the
    end of input call it xombe_enc_delay(e) times so every input frame has its output. tone: this frame sent as a

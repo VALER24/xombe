@@ -45,6 +45,25 @@ void xombe__enc_integrate(const float *P, int L, float f0, float *a)
     }
 }
 
+/* decoders play a voice frame's first half as the mean of the previous frame's log amplitudes and this one's, so a
+   target t for the second half alone leaves the first to chance. least squares over both halves: minimizes
+   (a - t)^2 + JOINT_WEIGHT (1/2 (a + p) - t1)^2 per harmonic, t1 the first half's own spectrum, p the previous
+   frame as decoded (harmonic i of f_prev at prev[i]), moving t by at most JOINT_LIMIT */
+#define JOINT_WEIGHT 0.7f
+#define JOINT_LIMIT 1.0f
+
+void xombe__enc_joint_halves(float *t, const float *t1, const float *prev, float f_prev, int L, float f0)
+{
+    int l;
+    for (l = 1; l <= L; l++) {
+        float x = (float)l * f0 / f_prev, p, d;
+        int i = (int)x;
+        p = xombe__harmonic_lerp(prev, i, x - (float)i);
+        d = 0.5f * JOINT_WEIGHT * (t1[l] - 0.5f * (p + t[l])) / (1.0f + 0.25f * JOINT_WEIGHT);
+        t[l] += d > JOINT_LIMIT ? JOINT_LIMIT : d < -JOINT_LIMIT ? -JOINT_LIMIT : d;
+    }
+}
+
 void xombe__enc_hf_precomp(float *a, int L, float f0)
 {
     int l;
